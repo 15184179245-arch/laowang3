@@ -532,6 +532,8 @@ class QQWebSocketClient:
         self._session_id: Optional[str] = None
         self._last_seq: Optional[int] = None
         self._running = False
+        # 并发任务跟踪
+        self._active_tasks: set[asyncio.Task] = set()
 
     async def connect(self) -> None:
         """连接到QQ WebSocket Gateway"""
@@ -604,6 +606,14 @@ class QQWebSocketClient:
                 pass
         if self._ws and not self._ws.closed:
             await self._ws.close()
+        for task in self._active_tasks:
+            task.cancel()
+        for task in list(self._active_tasks):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self._active_tasks.clear()
 
     async def _handle_message(self, raw: str) -> None:
         """处理收到的WebSocket消息"""
@@ -678,6 +688,20 @@ class QQWebSocketClient:
         except Exception as e:
             logger.error("心跳异常: %s", e)
 
+    def _spawn_task(self, coro) -> None:
+        """创建并发任务并跟踪，异常安全"""
+        task = asyncio.create_task(coro)
+        self._active_tasks.add(task)
+        task.add_done_callback(self._active_tasks.discard)
+        task.add_done_callback(self._handle_task_exception)
+
+    def _handle_task_exception(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc:
+            logger.error("并发任务异常: %s", exc)
+
     async def _handle_dispatch(self, event_type: str, data: dict) -> None:
         """处理Dispatch事件"""
         if event_type == "READY":
@@ -691,12 +715,10 @@ class QQWebSocketClient:
             )
 
         elif event_type == "C2C_MESSAGE_CREATE":
-            # 单聊消息
-            await self._handle_c2c_message(data)
+            self._spawn_task(self._handle_c2c_message(data))
 
         elif event_type == "GROUP_AT_MESSAGE_CREATE":
-            # 群聊@消息
-            await self._handle_group_message(data)
+            self._spawn_task(self._handle_group_message(data))
 
         elif event_type == "FRIEND_ADD":
             logger.info("新好友添加: %s", data.get("author", {}).get("user_openid"))

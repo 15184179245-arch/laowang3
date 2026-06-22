@@ -5,7 +5,7 @@
     "optimize-qq-bridge": {
       "plan_path": ".omo/plans/optimize-qq-bridge.md",
       "status": "in_progress",
-      "current_todo": 2,
+      "current_todo": 3,
       "todos": {
         "1": "添加简单消息快速回复逻辑",
         "2": "优化重试机制，减少等待时间",
