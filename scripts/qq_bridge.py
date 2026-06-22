@@ -788,7 +788,7 @@ class QQWebSocketClient:
             except Exception as e:
                 logger.warning("传话失败(尝试%d): %s", attempt + 1, e)
                 if attempt < 2:
-                    await asyncio.sleep(2)
+                    await asyncio.sleep(1)
 
         await self._msg_sender.send_c2c_message(
             user_openid, "抱歉，团队那边暂时没响应，稍后再试。", msg_id
@@ -871,7 +871,7 @@ class QQWebSocketClient:
             except Exception as e:
                 logger.warning("传话失败(尝试%d): %s", attempt + 1, e)
                 if attempt < 2:
-                    await asyncio.sleep(2)
+                    await asyncio.sleep(1)
 
         await self._msg_sender.send_group_message(
             group_openid, "抱歉，团队那边暂时没响应，稍后再试。", msg_id
