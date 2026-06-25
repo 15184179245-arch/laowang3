@@ -1,0 +1,58 @@
+# 老王3.0 项目 .gitignore — 只追踪生产运维文件
+# 蓝图宪法: 所有工作参照 .omo/plans/LAOWANG3-BLUEPRINT.md
+
+# 开发痕迹
+.omo/__pycache__/
+.omo/drafts/
+.omo/evidence/
+.omo/logs/
+.omo/run-continuation/
+.omo/ultraresearch/
+.omo/*.py
+.omo/*.html
+.omo/*.json
+.omo/*.db
+.omo/scripts/
+.omo/rules.md
+.omo/session-context.md
+.omo/WORKFLOW_GUIDE.md
+.omo/LEADER_GUIDE.md
+.omo/ISSUE-mobile-dashboard.md
+
+# OpenClaw 配置 (模板除外)
+.opencode/
+
+# 日志
+logs/
+python-services/
+
+# 测试
+__pycache__/
+*.pyc
+.venv/
+test/
+tests/
+team_test.py
+
+# 开发工具
+node_modules/
+package-lock.json
+package.json
+tsconfig.json
+tsconfig.tsbuildinfo
+vitest.config.ts
+biome.jsonc
+commitlint.config.js
+.husky/
+
+# 条码实验
+barcode*
+test-barcode.mjs
+generate-barcode*
+Dockerfile
+
+# 环境
+.env.example
+
+# 蓝图文件是宪法 — 必须追踪
+!/.omo/plans/

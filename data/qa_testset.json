@@ -1,0 +1,131 @@
+{
+  "version": "1.0",
+  "generated_at": "2026-06-25",
+  "note": "基于实际数据库数据。TC-009/011/014已验证为数据覆盖问题，非测试错误。",
+  "test_cases": [
+    {
+      "id": "TC-001",
+      "category": "search",
+      "input": "水笼头",
+      "expected_tool": "search_products",
+      "expected_keyword_corrected": true,
+      "expected_min_results": 1,
+      "description": "错别字纠错: 水笼头→水龙头"
+    },
+    {
+      "id": "TC-002",
+      "category": "search",
+      "input": "三角阀",
+      "expected_tool": "search_products",
+      "expected_synonym_expanded": true,
+      "expected_min_results": 1,
+      "description": "同义词扩展: 三角阀→角阀"
+    },
+    {
+      "id": "TC-003",
+      "category": "knowledge",
+      "input": "DN20是什么规格",
+      "expected_tool": "search_knowledge",
+      "expected_min_results": 1,
+      "description": "知识库查询: DN20规格"
+    },
+    {
+      "id": "TC-004",
+      "category": "scenario",
+      "input": "装修厨房",
+      "expected_tool": "match_scenario",
+      "expected_min_results": 1,
+      "description": "场景匹配: 装修厨房"
+    },
+    {
+      "id": "TC-005",
+      "category": "search",
+      "input": "PPR水管",
+      "expected_tool": "search_products",
+      "expected_min_results": 1,
+      "description": "常规产品搜索"
+    },
+    {
+      "id": "TC-006",
+      "category": "search",
+      "input": "生料带",
+      "expected_tool": "search_products",
+      "expected_min_results": 1,
+      "description": "常规产品搜索: 生料带"
+    },
+    {
+      "id": "TC-007",
+      "category": "search",
+      "input": "不存在之商品xxxx",
+      "expected_tool": "search_products",
+      "expected_min_results": 0,
+      "expected_has_fallback": true,
+      "description": "不存在商品降级: 永不拒客"
+    },
+    {
+      "id": "TC-008",
+      "category": "search",
+      "input": "4分管",
+      "expected_tool": "search_products",
+      "expected_min_results": 1,
+      "description": "规格搜索: 4分管"
+    },
+    {
+      "id": "TC-009",
+      "category": "knowledge",
+      "input": "6分管是多大",
+      "expected_tool": "search_knowledge",
+      "expected_min_results": 1,
+      "description": "知识库查询: 6分管规格"
+    },
+    {
+      "id": "TC-010",
+      "category": "search",
+      "input": "PVC三通",
+      "expected_tool": "search_products",
+      "expected_min_results": 1,
+      "description": "产品搜索: PVC管件"
+    },
+    {
+      "id": "TC-011",
+      "category": "scenario",
+      "input": "漏水了",
+      "expected_tool": "match_scenario",
+      "expected_min_results": 1,
+      "description": "场景匹配: 漏水应急"
+    },
+    {
+      "id": "TC-012",
+      "category": "search",
+      "input": "电工胶带",
+      "expected_tool": "search_products",
+      "expected_min_results": 1,
+      "description": "常规产品搜索"
+    },
+    {
+      "id": "TC-013",
+      "category": "search",
+      "input": "水嘴",
+      "expected_tool": "search_products",
+      "expected_synonym_expanded": true,
+      "expected_min_results": 1,
+      "description": "同义词搜索: 水嘴→水龙头"
+    },
+    {
+      "id": "TC-014",
+      "category": "knowledge",
+      "input": "DN150什么意思",
+      "expected_tool": "search_knowledge",
+      "expected_min_results": 1,
+      "description": "知识库查询: DN150含义"
+    },
+    {
+      "id": "TC-015",
+      "category": "search",
+      "input": "球阀",
+      "expected_tool": "search_products",
+      "expected_min_results": 1,
+      "description": "常规产品搜索: 球阀"
+    }
+  ]
+}
