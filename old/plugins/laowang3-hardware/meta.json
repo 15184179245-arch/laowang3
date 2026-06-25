@@ -1,0 +1,15 @@
+{
+  "name": "laowang3-hardware",
+  "version": "1.0.0",
+  "description": "五金店库存查询与商品推荐",
+  "emoji": "🔧",
+  "author": "Laowang Team",
+  "license": "MIT",
+  "min_openclaw_version": "3.0.0",
+  "scripts": {
+    "query": "scripts/query.sh"
+  },
+  "references": {
+    "spec-aliases": "references/spec-aliases.md"
+  }
+}

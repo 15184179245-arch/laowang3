@@ -1,5 +1,5 @@
 #!/bin/bash
-BACKUP_DIR="/root/.openclaw/workspace/laowang3/backups"
+BACKUP_DIR="/data/backups"
 DB="/root/.openclaw/workspace/laowang3/data/wujin.db"
 mkdir -p "$BACKUP_DIR"
 DATE=$(date +%Y%m%d_%H%M%S)

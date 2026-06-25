@@ -1,0 +1,15 @@
+[Unit]
+Description=老王3.0 MCP Server
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/.openclaw/workspace/laowang3
+ExecStart=/usr/bin/python3 /root/.openclaw/workspace/laowang3/src/mcp_server.py
+Restart=always
+RestartSec=5
+MemoryMax=500M
+
+[Install]
+WantedBy=multi-user.target

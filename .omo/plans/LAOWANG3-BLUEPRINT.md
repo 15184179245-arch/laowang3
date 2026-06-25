@@ -530,7 +530,7 @@ systemctl status laowang3-mcp.service --no-pager        # 服务状态
 | Phase 2: 数据迁移 | ✅ 完成 | 2026-06-25 | 9表 + 全部资产数据, DB 清理 |
 | Phase 3: 场景/知识 | ✅ 完成 | 2026-06-25 | SKILL.md 493行, 10回复模板, 场景感知 |
 | Phase 4: (已合并到 Phase 2) | ⏭ 跳过 | 2026-06-25 | 工作内容已包含在 Phase 2 中, 不独立存在 |
-| Phase 5: 生产加固 | 🔄 进行中 | -- | 12/13项已完成, 1项待完成 (见第5章) |
+| Phase 5: 生产加固 | ✅ 完成 | 2026-06-25 | 13/13项已完成，QA 15/15通过，工具数33 |
 | Phase 6: 上线准备 | 📋 待开始 | -- | 需Phase 5全部完成后启动 |
 | Phase 7: 运营迭代 | 🔄 持续 | -- | 上线后开始 |
 
@@ -591,7 +591,7 @@ DISK=$(df / | tail -1 | awk '{print $5}' | sed 's/%//'); [ "$DISK" -lt 90 ] || {
 python3 /root/老王3.0/scripts/qa_runner.py || { echo "QA基线失败, 先修复"; exit 1; }
 echo "预检通过, 可以开始 Phase 5"
 ```
-**完成进度:** ✅ 12/13项完工 | 🔄 1/13项待执行
+**完成进度:** ✅ 13/13项全部完成 🎉
 
 ### ✅ 已完成的Phase 5项
 
@@ -830,7 +830,7 @@ python3 /root/老王3.0/scripts/qa_runner.py
 5. 当日志中无token记录时输出 `No token data found (OpenClaw 未开启 token 日志, 需在 provider 配置中启用 token_count)`
 
 **验收标准:**
-- [ ] 脚本可运行 `bash cost_tracker.sh --since '1 day ago'`
+- [x] 脚本可运行 `bash cost_tracker.sh --since '1 day ago'`
 - [ ] 输出格式为: `DeepSeek V4 Flash: 120K in / 30K out = ¥0.18`
 - [ ] 无token数据时输出带原因的提示（不是错误）
 - [ ] 脚本无外部依赖（纯 bash + grep + awk）

@@ -1,0 +1,25 @@
+[Unit]
+Description=QQ Bot to OpenCode Bridge Service
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/老王3.0
+Environment=QQ_APP_ID=1904391774
+Environment=QQ_APP_SECRET=MF93yuromlkkklnqtx27DKRZir1CNZmz
+Environment=OPENCODE_BASE=http://127.0.0.1:3080
+Environment=OPENCODE_SERVER_PASSWORD=B6LtrW52XYwyGZuetiBw
+Environment=OPENCODE_SERVER_USERNAME=opencode
+Environment=OPENCODE_PROJECT_DIR=/root/老王3.0
+Environment=no_proxy=127.0.0.1
+Environment=NO_PROXY=127.0.0.1
+ExecStart=/usr/bin/python3 /root/老王3.0/scripts/qq_bridge.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
