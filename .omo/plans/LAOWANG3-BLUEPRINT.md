@@ -331,34 +331,40 @@ Agent 向用户报告或提问的渠道:
 **预处理链（所有搜索共享）:**
 
 ```
-  用户输入 → typo(精确→子串) → homophone → pinyin(全拼→模糊编辑距离) → synonym(SYNONYM_MAP + SYNONYM_EXPANSIONS)
+  用户输入 → typo(精确→子串) → homophone → pinyin(全拼→模糊编辑距离) → [_correct_search_query]
 ```
 
-**两条搜索链的具体结构:**
+**`_search_single` 内部 8 层降级链（`search_products` 和 `never_say_no` 的工具内搜索共用）:**
 
 ```
-search_products (工具) — 顺序降级, 命中即返:
-  Step 1: name=? 或 barcode=? 精确匹配 (COLLATE NOCASE)
-  Step 2: LIKE '%keyword%' 模糊匹配 (name, spec, barcode)
-  Step 3: FTS5(rank) ⊕ vec0(distance) → RRF k=60 融合 ← 唯一RRF点
-  Step 4: 拼音全拼 (pinyin FULL search)
-  Step 5: 拼音首字母 (pinyin INITIALS search)
-  Step 6: 分类检索 (category LIKE)
-  Step 7: Jieba 分词 token-level LIKE (name, spec, description)
+Layer 0: LLM Rewrite —— _llm_rewrite，调用 Siliconflow DeepSeek V4 Flash
+  verdict:"none" → 直接返回空（砍掉库中不存在词）
+  verdict:"has" → rewrite 标准词，递归 _search_single
+  3 秒超时兜底 | LRU 缓存 1000 条 | 失败降级到 Layer 1
+Layer 1: name=? 或 barcode=? 精确匹配 (COLLATE NOCASE)
+Layer 2: LIKE '%keyword%' 模糊匹配 (name, spec, barcode)
+Layer 3: Colloquial 展开 —— SYNONYM_EXPANSIONS 多值合并 (支持 a|b 语法)
+Layer 4: FTS5(rank) ⊕ vec0(distance) → RRF k=60 融合 ← 唯一RRF点
+Layer 5: 拼音全拼 (pinyin FULL search)
+Layer 6: 拼音首字母 (pinyin INITIALS search) —— 仅 ASCII, 前缀/精确匹配
+Layer 7: 分类检索 (category LIKE)
+Layer 8: Jieba 分词 token-level LIKE (name, spec, description)
 
 never_say_no (工具) — 永不返回空, 顺序降级, 第7层必出结果:
   Layer 1: name=? 或 barcode=? 精确匹配
   Layer 2: LIKE '%keyword%' 替代搜索 (name, spec, description)
   Layer 3: FTS5(rank) ⊕ vec0(distance) → RRF k=60 融合 ← 唯一RRF点
-  Layer 4: 同义词扩展搜索 (SYNONYM_MAP 关联产品)
+  Layer 4: 同义词扩展搜索 (SYNONYM_MAP 关联产品) —— 调用 _search_single
   Layer 5: 分类推荐 (同 category 热门品)
   Layer 6: 热门商品 (销量排序)
   Layer 7: 调货预测 (可订货 / 可调货品)
 ```
 
+> 详细搜索优化说明见 `.omo/handoffs/search-optimization-handoff.md`
+
 **保护规则:**
 - 新增搜索层必须加到链尾, 权重(如果有)从最低起
-- 修改任何层的搜索逻辑需回归测试: `python3 /root/老王3.0/scripts/qa_runner.py` (15条测试覆盖搜索/知识/场景三类)
+- 修改任何层的搜索逻辑需回归测试: `python3 /root/老王3.0/scripts/qa_runner.py` (15条测试覆盖搜索/知识/场景三类); 搜索修改还需 `python3 /root/老王3.0/scripts/qa_search_edge.py` (20条边界用例)
 - `never_say_no` 永不返回空 — 第 7 层保证永远有结果
 - `search_products` 不保证一定有结果（全部降级完仍无匹配则返回空列表）
 
@@ -487,6 +493,9 @@ systemctl status laowang3-mcp.service --no-pager        # 服务状态
 | 数据库 | 11655产品、9资产表、FTS5索引 | `/root/.openclaw/workspace/laowang3/data/wujin.db` | MCP Server |
 | QA测试集 | 15条离线测试用例 | `/root/老王3.0/data/qa_testset.json` | 无 (静态文件) |
 | QA运行器 | 自动测试MCP工具 | `/root/老王3.0/scripts/qa_runner.py` | 需要 MCP Server 在 8766 运行中 |
+| QA Edge测试集 | 20条搜索边界用例 | `/root/老王3.0/data/qa_testset_search_edge.json` | 无 (静态文件) |
+| QA Edge运行器 | 自动测试边界搜索用例 | `/root/老王3.0/scripts/qa_search_edge.py` | 需要 MCP Server 在 8766 运行中 |
+| 搜索优化交接 | 搜索优化阶段成果与余留问题 | `/root/老王3.0/.omo/handoffs/search-optimization-handoff.md` | 无 (静态文档) |
 | 备份脚本 | 每日3am备份，保留14天 | `/root/老王3.0/scripts/backup_db.sh` | 无 (无锁备份) |
 | 健康检查 | 进程/端口/DB/内存检测 | `/root/老王3.0/scripts/health_check.sh` | 无 (独立检测) |
 | 蓝图 | 本文档 | `/root/老王3.0/.omo/plans/LAOWANG3-BLUEPRINT.md` | 无 (静态文件) |
@@ -521,7 +530,7 @@ systemctl status laowang3-mcp.service --no-pager        # 服务状态
 | Phase 2: 数据迁移 | ✅ 完成 | 2026-06-25 | 9表 + 全部资产数据, DB 清理 |
 | Phase 3: 场景/知识 | ✅ 完成 | 2026-06-25 | SKILL.md 493行, 10回复模板, 场景感知 |
 | Phase 4: (已合并到 Phase 2) | ⏭ 跳过 | 2026-06-25 | 工作内容已包含在 Phase 2 中, 不独立存在 |
-| Phase 5: 生产加固 | 🔄 进行中 | -- | 8/13项已完成, 5项待完成 (见第5章) |
+| Phase 5: 生产加固 | 🔄 进行中 | -- | 12/13项已完成, 1项待完成 (见第5章) |
 | Phase 6: 上线准备 | 📋 待开始 | -- | 需Phase 5全部完成后启动 |
 | Phase 7: 运营迭代 | 🔄 持续 | -- | 上线后开始 |
 
@@ -529,7 +538,7 @@ systemctl status laowang3-mcp.service --no-pager        # 服务状态
 
 | 组件 | 成熟度 | 行数 | 测试覆盖 | 说明 |
 |---|---|---|---|---|
-| mcp_server.py | 🟢 生产级 | ~2000 | 手动 | 33 tools, 7层搜索, RRF, 向量搜索, 全部P0/P1已修复 |
+| mcp_server.py | 🟢 生产级 | ~2000 | 15/15 QA + 20/20 Edge | 33 tools, 8层搜索(+LLM改写层), RRF, 向量搜索, 全部P0/P1已修复 |
 | SKILL.md | 🟡 稳定 | 493 | 无 | 含10套回复模板+工具调用指令 |
 | wujin.db | 🟢 生产级 | ~17MB | 15/15 QA | 11655 products, FTS5, sqlite-vec, 9资产表 |
 | openclaw.json | 🟢 生产级 | -- | 已配置 | streamable-http:8766, QQ appId配置 |
@@ -551,6 +560,8 @@ systemctl status laowang3-mcp.service --no-pager        # 服务状态
 | G2 | products.spec 100%空 | 同名不同规格无法区分 | P1 | 需人工录入规格数据 (非代码任务) |
 | G3 | products.location 99.9%空 | 无法告诉店员在哪取货 | P1 | 需人工录入库位数据 (非代码任务) |
 | G4 | vec0 向量索引覆盖率不足 (45%) | 5196/11655 产品有向量, 部分因 TEXT(32768) 转为 BLOB 而索引失败。当前向量搜索可用但覆盖不全 | P1 | 重建向量索引覆盖全部产品 (已从 P2 提升, 因影响语义搜索质量) |
+| G14 | LLM API 依赖 | Siliconflow API 不可用则搜索降级; 有费用 | P1 | 3s 超时 + LRU 缓存 + 失败自动降级 |
+| G15 | QA edge 未合并到主流程 | 20条 edge case 需独立运行, 不随 qa_runner.py | P2 | 合并到主 qa_runner.py 或只在改搜索时运行 |
 | G5 | 无使用量统计 | 不知谁在用, 无法衡量效果 | P1 | 📋 TASK-5.2 待实现 |
 | G6 | 无 API 限流 | 恶意请求可打垮服务 | P2 | 📋 TASK-5.4 待实现 |
 | G7 | 无 LLM 成本跟踪 | 不知花了多少钱 | P2 | 📋 TASK-5.6 待实现 |
@@ -580,7 +591,7 @@ DISK=$(df / | tail -1 | awk '{print $5}' | sed 's/%//'); [ "$DISK" -lt 90 ] || {
 python3 /root/老王3.0/scripts/qa_runner.py || { echo "QA基线失败, 先修复"; exit 1; }
 echo "预检通过, 可以开始 Phase 5"
 ```
-**完成进度:** ✅ 11/13项完工 | 🔄 2/13项待执行
+**完成进度:** ✅ 12/13项完工 | 🔄 1/13项待执行
 
 ### ✅ 已完成的Phase 5项
 
@@ -597,6 +608,7 @@ echo "预检通过, 可以开始 Phase 5"
 | QA增强 expected_tool校验 | `scripts/qa_runner.py` | 2026-06-25 | TOOL_NAMES字典校验 |
 | 1.7工具名7项对齐代码 | 本文档1.7节 + mcp_server.py | 2026-06-25 | query_product/batch_price/low_stock_alert等 |
 | SKILL.md修复 | plugin-skills/laowang3-hardware/SKILL.md | 2026-06-25 | JSON注释块+模板数/推荐规则数修正 |
+| **搜索优化全面升级** | mcp_server.py, `data/qa_testset_search_edge.json`, `scripts/qa_search_edge.py`, `.omo/handoffs/search-optimization-handoff.md` | 2026-06-25 | LLM查询改写层(Siliconflow V4 Flash)+initials前缀匹配修复+俗语多值合并+20条edge case测试集; 见 handoff 文档 |
 
 ---
 
@@ -1513,6 +1525,7 @@ echo "pre-commit hook 已安装"
 | R11 | 代码分存两个 git 仓库 | 中 | 高 | MCP Server 源码在 `/root/.openclaw/workspace/laowang3/` (git), 脚本/文档在 `/root/老王3.0/` (git)。改代码需提交正确仓库。更新流程和回滚流程必须双仓库操作。参见规则13和10.4 |
 | R12 | jieba 分词版本升级导致搜索结果变化 | 中 | 中 | pip freeze jieba 记录版本; 升级前后运行 QA 确认搜索基线 |
 | R13 | fastembed ONNX 模型下载失败 (离线/网络) | 低 | 中 | 首次启动需要联网下载 ~100MB ONNX 模型; 下载后缓存于 ~/.cache/huggingface/; semantic_search 自动降级到关键词搜索 |
+| R14 | LLM API (Siliconflow) 调用失败或超时 | 中 | 中 | 3s 超时 + LRU 缓存 + 失败自动降级到原 8 层管线, 不阻断搜索; 月度费用跟踪见 TASK-5.6 |
 
 ## 12. 不做的
 
@@ -1564,6 +1577,7 @@ echo "pre-commit hook 已安装"
 | 2026-06-25 | 蓝图V4.3 深度审计修复 — 17项全清单修复 | Phase 5全部5个任务卡深度修正(SKILL.md格式不匹配/result_count/rate_limiter实现等); 1.6节数据纠正(knowledge_base/recommendations/corrections); git双仓库结构文档化+初始化; rollback命令修复(cp+git); G4向量缺口重述; 14.2备份/VACUUM修复; 新增R11风险 | 蓝图可执行性达上线就绪; 系统两仓库代码均git托管控 |
 | 2026-06-25 | 蓝图V4.3 二轮审计 — SKILL.md/AGENTS.md计数修正 + 全部bash命令审计 + TASK依赖链 + 风险补全 | SKILL.md实际9模板(非10)和9推荐规则(非8)已修正; 全部bash命令块审计修复14项(placeholder/无crontab守卫/journald幂等/sleep→poll等); TASK-5.2 _err间接调用处理(跳过_err_前缀); TASK-5.4依赖格式标准化; TASK-6.x加P0标签; 新增R12/R13 | 蓝图V4.3达到最终上线定稿状态 — 按步执行即可零修改上线 |
 | 2026-06-25 | 蓝图宪法固化 — git基线 + validate_blueprint.sh + pre-commit hook | 两仓库git基线提交(V4.3蓝图+运维脚本+QA基线); 7项一致性校验脚本; 提交前自动校验蓝图vs物理系统 | 蓝图作为项目宪法固化, 所有变更受宪法约束 |
+| 2026-06-25 | 搜索优化 — LLM改写层 + initials修复 + colloquial增强 + 20条edge case | initials 子串匹配是"楼梯→投光灯"误炸万误之源; 规则补丁追不上11655种产品黑话 | LLM改写层(4个新函数)+initials前缀匹配修复+SYNONYM_EXPANSIONS多值语法+20条edge case测试集; QA 15/15+edge 20/20 通过 |
 
 ## 14. 上线检查清单
 
