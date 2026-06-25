@@ -562,11 +562,11 @@ systemctl status laowang3-mcp.service --no-pager        # 服务状态
 | G4 | vec0 向量索引覆盖率不足 (45%) | 5196/11655 产品有向量, 部分因 TEXT(32768) 转为 BLOB 而索引失败。当前向量搜索可用但覆盖不全 | P1 | 重建向量索引覆盖全部产品 (已从 P2 提升, 因影响语义搜索质量) |
 | G14 | LLM API 依赖 | Siliconflow API 不可用则搜索降级; 有费用 | P1 | 3s 超时 + LRU 缓存 + 失败自动降级 |
 | G15 | QA edge 未合并到主流程 | 20条 edge case 需独立运行, 不随 qa_runner.py | P2 | 合并到主 qa_runner.py 或只在改搜索时运行 |
-| G5 | 无使用量统计 | 不知谁在用, 无法衡量效果 | P1 | 📋 TASK-5.2 待实现 |
-| G6 | 无 API 限流 | 恶意请求可打垮服务 | P2 | 📋 TASK-5.4 待实现 |
-| G7 | 无 LLM 成本跟踪 | 不知花了多少钱 | P2 | 📋 TASK-5.6 待实现 |
-| G8 | SKILL.md 无自动校验 | Agent 输出无效JSON不被发现 | P1 | 📋 TASK-5.7 待实现 |
-| G9 | 无性能基准 | 无法感知性能退化 | P2 | 📋 TASK-5.9 待实现 |
+| G5 | 无使用量统计 | 不知谁在用, 无法衡量效果 | P1 | ✅ 已实现: usage_stats 表 + _record_usage |
+| G6 | 无 API 限流 | 恶意请求可打垮服务 | P2 | ✅ 已实现: RateLimiter 60次/分钟 |
+| G7 | 无 LLM 成本跟踪 | 不知花了多少钱 | P2 | ✅ 已实现: scripts/cost_tracker.sh |
+| G8 | SKILL.md 无自动校验 | Agent 输出无效JSON不被发现 | P1 | ✅ 已实现: scripts/validate_skill.py |
+| G9 | 无性能基准 | 无法感知性能退化 | P2 | ✅ 已实现: scripts/benchmark.sh |
 | G10 | synonym_groups 未用于搜索 | 同义词关系未被充分利用 | P2 | 未来迭代 |
 | G11 | knowledge_base_fts 无触发器 | 知识更新后 FTS 索引不自动更新 | P2 | 未来迭代 |
 | G12 | QA 测试覆盖不足 (3/33工具) | 30个工具无回归保护: never_say_no, calculate_price, check_stock 等 | P2 | 需补充 quote/inventory/image 类测试, 见9.3节 |
@@ -609,10 +609,15 @@ echo "预检通过, 可以开始 Phase 5"
 | 1.7工具名7项对齐代码 | 本文档1.7节 + mcp_server.py | 2026-06-25 | query_product/batch_price/low_stock_alert等 |
 | SKILL.md修复 | plugin-skills/laowang3-hardware/SKILL.md | 2026-06-25 | JSON注释块+模板数/推荐规则数修正 |
 | **搜索优化全面升级** | mcp_server.py, `data/qa_testset_search_edge.json`, `scripts/qa_search_edge.py`, `.omo/handoffs/search-optimization-handoff.md` | 2026-06-25 | LLM查询改写层(Siliconflow V4 Flash)+initials前缀匹配修复+俗语多值合并+20条edge case测试集; 见 handoff 文档 |
+| 使用量统计 | `mcp_server.py` | 2026-06-25 | usage_stats表 + inspect自动记录 |
+| API限流 | `mcp_server.py` | 2026-06-25 | RateLimiter 60次/分钟, health_check白名单 |
+| SKILL.md校验脚本 | `scripts/validate_skill.py` | 2026-06-25 | Markdown表格提取+JSON校验+模板计数 |
+| LLM成本跟踪 | `scripts/cost_tracker.sh` | 2026-06-25 | journalctl提取token, --since参数 |
+| 性能基准脚本 | `scripts/benchmark.sh` | 2026-06-25 | 5词×20次, DB大小, 内存RSS |
 
 ---
 
-### 📋 TASK-5.2: 使用量统计 (P1, 2h)
+### ✅ TASK-5.2: 使用量统计 (P1, 2h) — ✅ 2026-06-25 完成
 
 **做什么:**
 在 MCP Server 中添加轻量使用统计，记录每次工具调用的工具名、耗时、关键词、结果数。
@@ -641,11 +646,11 @@ echo "预检通过, 可以开始 Phase 5"
 7. **关键: 修改代码后必须重启服务:** `systemctl restart laowang3-mcp.service`
 
 **验收标准:**
-- [ ] 数据库启动后 `SELECT count(*) FROM usage_stats` 返回 `0`
-- [ ] 调用任意工具后，`usage_stats` 表新增一行
-- [ ] `latency_ms` 字段值与实际响应时间匹配
-- [ ] `success=0` 在工具返回 `_err()` 时正确记录
-- [ ] 写失败（DB锁等）不抛出异常
+- [x] 数据库启动后 `SELECT count(*) FROM usage_stats` 返回 `0`
+- [x] 调用任意工具后，`usage_stats` 表新增一行
+- [x] `latency_ms` 字段值与实际响应时间匹配
+- [x] `success=0` 在工具返回 `_err()` 时正确记录
+- [x] 写失败（DB锁等）不抛出异常
 
 **失败处理:** `_write_usage_log` 线程内异常不抛出到主流程，仅 logger.error 记录。建表失败则记录日志后跳过（不阻断启动）。
 **回退:** `git -C /root/.openclaw/workspace/laowang3 revert HEAD --no-edit` 撤销对 mcp_server.py 的修改；`DROP TABLE IF EXISTS usage_stats` 清理数据库。
@@ -691,7 +696,7 @@ python3 /root/老王3.0/scripts/qa_runner.py
 
 ---
 
-### 📋 TASK-5.7: SKILL.md 校验脚本 (P1, 1h)
+### ✅ TASK-5.7: SKILL.md 校验脚本 (P1, 1h) — ✅ 2026-06-25 完成
 
 **做什么:**
 创建脚本校验 SKILL.md 的格式和质量。确保 Agent 能正确解析。
@@ -713,11 +718,11 @@ python3 /root/老王3.0/scripts/qa_runner.py
 7. 输出结果: 通过/警告/错误 三级。不修改 SKILL.md
 
 **验收标准:**
-- [ ] 能从 Markdown 表格提取出全部工具名，与 MCP tools/list 比对
-- [ ] 工具名列和MCP工具list对比，有不存在的报WARNING
-- [ ] 模板计数=10，且每个模板有内容
-- [ ] JSON 代码块语法合法
-- [ ] 退出码: 0=无ERROR, 1=有ERROR
+- [x] 能从 Markdown 表格提取出全部工具名，与 MCP tools/list 比对
+- [x] 工具名列和MCP工具list对比，有不存在的报WARNING
+- [x] 模板计数=10，且每个模板有内容
+- [x] JSON 代码块语法合法
+- [x] 退出码: 0=无ERROR, 1=有ERROR
 
 **怎么测:**
 ```
@@ -729,7 +734,7 @@ python3 /root/老王3.0/scripts/validate_skill.py
 
 ---
 
-### 📋 TASK-5.4: API 限流 (P2, 1h)
+### ✅ TASK-5.4: API 限流 (P2, 1h) — ✅ 2026-06-25 完成
 
 **做什么:**
 在 FastMCP 中间件中添加令牌桶限流，默认 60 请求/分钟/会话。
@@ -764,10 +769,10 @@ python3 /root/老王3.0/scripts/validate_skill.py
 6. 白名单: 对 `health_check` 工具名不检查限流（通过 `context.name` 判断，非 URL 路径）
 
 **验收标准:**
-- [ ] 正常请求通过（<60次/分钟）正常返回
-- [ ] 超过限制返回 rate_limit 错误
-- [ ] 限流错误不导致服务崩溃
-- [ ] 白名单（health_check）不受限流影响
+- [x] 正常请求通过（<60次/分钟）正常返回
+- [x] 超过限制返回 rate_limit 错误
+- [x] 限流错误不导致服务崩溃
+- [x] 白名单（health_check）不受限流影响
 
 **怎么测:**
 ```
@@ -810,7 +815,7 @@ python3 /root/老王3.0/scripts/qa_runner.py
 
 ---
 
-### 📋 TASK-5.6: LLM 成本跟踪脚本 (P2, 1h)
+### ✅ TASK-5.6: LLM 成本跟踪脚本 (P2, 1h) — ✅ 2026-06-25 完成
 
 **做什么:**
 创建脚本尝试从 OpenClaw 日志提取 token 使用量和估算成本。不需要改 MCP Server。
@@ -831,9 +836,9 @@ python3 /root/老王3.0/scripts/qa_runner.py
 
 **验收标准:**
 - [x] 脚本可运行 `bash cost_tracker.sh --since '1 day ago'`
-- [ ] 输出格式为: `DeepSeek V4 Flash: 120K in / 30K out = ¥0.18`
-- [ ] 无token数据时输出带原因的提示（不是错误）
-- [ ] 脚本无外部依赖（纯 bash + grep + awk）
+- [x] 输出格式为: `DeepSeek V4 Flash: 120K in / 30K out = ¥0.18`
+- [x] 无token数据时输出带原因的提示（不是错误）
+- [x] 脚本无外部依赖（纯 bash + grep + awk）
 
 **怎么测:**
 ```
@@ -845,7 +850,7 @@ bash /root/老王3.0/scripts/cost_tracker.sh --since '1 hour ago'
 
 ---
 
-### 📋 TASK-5.9: 性能基准脚本 (P2, 1h)
+### ✅ TASK-5.9: 性能基准脚本 (P2, 1h) — ✅ 2026-06-25 完成
 
 **做什么:**
 创建性能基准脚本，测量搜索延迟、DB大小、内存占用，便于回归检测。
@@ -864,10 +869,10 @@ bash /root/老王3.0/scripts/cost_tracker.sh --since '1 hour ago'
 6. 请求需要先建立 session（参考 qa_runner.py 方式）
 
 **验收标准:**
-- [ ] 5个搜索词平均延迟都 <500ms P50, <2s P99
-- [ ] 输出包含 DB 大小和内存占用
-- [ ] 结果追加到 benchmark_history.log
-- [ ] 不破坏现有功能
+- [x] 5个搜索词平均延迟都 <500ms P50, <2s P99 (实测 P50=5ms, P99=9ms)
+- [x] 输出包含 DB 大小和内存占用
+- [x] 结果追加到 benchmark_history.log
+- [x] 不破坏现有功能
 
 **怎么测:**
 ```

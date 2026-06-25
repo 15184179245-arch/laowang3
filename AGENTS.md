@@ -41,7 +41,7 @@
 | SKILL.md | 493行, 9模板, 9推荐规则 |
 | QA | 15/15通过 ✅ (含LLM改写、initials修复、colloquial增强) |
 | QA Edge Cases | 20/20通过 ✅ (歪词/俗语/特殊符号1*1/楼梯空结果) |
-| Phase 5 | 11/13完成, 2项待执行 (TASK-5.2 P1, TASK-5.7 P1) |
+| Phase 5 | 13/13全部完成 ✅ |
 | 搜索优化 | LLM改写层(Siliconflow DS V4)、initials全前缀匹配、colloquial多值合并 |
 | 磁盘 | 53%, 14GB空闲 (/data 外挂: 5%, 8.9GB空闲) |
 
