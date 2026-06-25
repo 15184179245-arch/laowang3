@@ -1475,6 +1475,24 @@ for entry in \
   crontab -l 2>/dev/null | grep -F "$entry" && continue
   (crontab -l 2>/dev/null; echo "$entry") | crontab -
 done
+
+# 9. 安装蓝图宪法校验 pre-commit hook
+# (validate_blueprint.sh 在 git 中已追踪, 只需安装 hook 脚本)
+mkdir -p /root/老王3.0/.git/hooks
+cat > /root/老王3.0/.git/hooks/pre-commit << 'HOOK'
+#!/bin/bash
+# 蓝图宪法校验 — 提交前自动检查物理系统与蓝图一致性
+/root/老王3.0/scripts/validate_blueprint.sh
+RESULT=$?
+if [ $RESULT -ne 0 ]; then
+  echo "❌ 蓝图校验失败，提交被阻止。修复后再提交。"
+  echo "   如果确认变更合法，用 --no-verify 跳过。"
+  exit 1
+fi
+echo "✅ 蓝图校验通过"
+HOOK
+chmod +x /root/老王3.0/.git/hooks/pre-commit
+echo "pre-commit hook 已安装"
 ```
 
 ## 11. 风险登记册
@@ -1545,6 +1563,7 @@ done
 | 2026-06-25 | 蓝图V4.2 深审修复7项工具名不对齐+QA expected_tool验证+Phase 5预检+git工作流+ASGI中间件实现修正+Phase 6 crontab防污染 | 1.7工具清单与代码100%对齐（7个不匹配名修复）; qa_runner.py加expected_tool校验; Phase 5加预检5步; 加规则13/14/15; TASK-5.4 ASGI中间件描述修正 | 工具清单物理对齐; QA盲区消除; 可执行性再提升 |
 | 2026-06-25 | 蓝图V4.3 深度审计修复 — 17项全清单修复 | Phase 5全部5个任务卡深度修正(SKILL.md格式不匹配/result_count/rate_limiter实现等); 1.6节数据纠正(knowledge_base/recommendations/corrections); git双仓库结构文档化+初始化; rollback命令修复(cp+git); G4向量缺口重述; 14.2备份/VACUUM修复; 新增R11风险 | 蓝图可执行性达上线就绪; 系统两仓库代码均git托管控 |
 | 2026-06-25 | 蓝图V4.3 二轮审计 — SKILL.md/AGENTS.md计数修正 + 全部bash命令审计 + TASK依赖链 + 风险补全 | SKILL.md实际9模板(非10)和9推荐规则(非8)已修正; 全部bash命令块审计修复14项(placeholder/无crontab守卫/journald幂等/sleep→poll等); TASK-5.2 _err间接调用处理(跳过_err_前缀); TASK-5.4依赖格式标准化; TASK-6.x加P0标签; 新增R12/R13 | 蓝图V4.3达到最终上线定稿状态 — 按步执行即可零修改上线 |
+| 2026-06-25 | 蓝图宪法固化 — git基线 + validate_blueprint.sh + pre-commit hook | 两仓库git基线提交(V4.3蓝图+运维脚本+QA基线); 7项一致性校验脚本; 提交前自动校验蓝图vs物理系统 | 蓝图作为项目宪法固化, 所有变更受宪法约束 |
 
 ## 14. 上线检查清单
 
@@ -1594,8 +1613,10 @@ done
 - [ ] 纠错输入正常处理
 - [ ] 无货商品给出替代建议
 
-### 14.5 文档
+### 14.5 宪法固化
 
+- [ ] validate_blueprint.sh 7项全部通过 (直接运行脚本)
+- [ ] pre-commit hook 已安装 (`ls -la /root/老王3.0/.git/hooks/pre-commit`)
 - [ ] 本文档 (蓝图) 已更新
 - [ ] SKILL.md 已同步到 openclaw 插件目录
 - [ ] meta.json 工具数正确
