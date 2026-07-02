@@ -1,7 +1,7 @@
 #!/bin/bash
 
-if ! ss -tlnp 2>/dev/null | grep -q ':8766.*python3'; then
-    echo "ERROR: MCP Server not running on port 8766" >&2
+if ! ss -tlnp 2>/dev/null | grep -q ':18766.*python3'; then
+    echo "ERROR: MCP Server not running on port 18766" >&2
     exit 1
 fi
 
@@ -10,7 +10,7 @@ import json, time, os, sys
 from http.client import HTTPConnection, HTTPException
 from socket import timeout as SocketTimeout
 
-HOST, PORT = "127.0.0.1", 8766
+HOST, PORT = "127.0.0.1", 18766
 TERMS = ["水龙头", "PPR水管", "电工胶带", "三角阀", "生料带"]
 CALLS = 20
 TIMEOUT_S = 15

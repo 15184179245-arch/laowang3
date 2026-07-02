@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """
-QQ Bot ↔ OpenCode 接待员桥接
+QQ Bot 接待员桥接 — 简单够用五金店AI店员助手
 
-架构: 用户 → QQ → 接待员(快模型) → OpenCode领头羊(task协调团队) → 回复 → 用户
+架构: 用户 → QQ → 接待员(快模型) → 查价/代理 → 回复 → 用户
 
-接待员路由（快模型理解意图，自然回复）:
+接待员路由:
 - 打招呼 → 自然回应
-- 产品相关（库存/价格/扳手…）→ "找老王问"
-- 进度查询（进度/怎么样/好了吗…）→ 查OpenCode最新回复
-- 项目状态 → 快模型根据背景回答
-- 其他 → "收到"后传给OpenCode领头羊协调团队处理
-- 图片 → 快模型描述内容后转OpenCode
+- 商品查价 → 直连查价或交代理处理
+- 其他 → 简短回应
 """
 
 import asyncio
@@ -21,7 +18,6 @@ import re
 import signal
 import sys
 import time
-from base64 import b64encode
 from collections import defaultdict
 from typing import Any, Optional
 
@@ -29,12 +25,12 @@ import aiohttp
 
 # ─── 配置 ────────────────────────────────────────────────────────────────────
 
-QQ_APP_ID = os.getenv("QQ_APP_ID", "1904391774")
-QQ_APP_SECRET = os.getenv("QQ_APP_SECRET", "MF93yuromlkkklnqtx27DKRZir1CNZmz")
-OPENCODE_BASE = os.getenv("OPENCODE_BASE", "http://127.0.0.1:3080")
-OPENCODE_PASSWORD = os.getenv("OPENCODE_SERVER_PASSWORD", "B6LtrW52XYwyGZuetiBw")
-OPENCODE_USERNAME = os.getenv("OPENCODE_SERVER_USERNAME", "opencode")
-OPENCODE_PROJECT_DIR = os.getenv("OPENCODE_PROJECT_DIR", "/root/老王3.0")
+QQ_APP_ID = os.getenv("QQ_APP_ID", "1904262882")
+QQ_APP_SECRET = os.getenv("QQ_APP_SECRET", "Qj3Ni4RoCb1RsKmFjEjFmKsR1cDpS6kP")
+
+# MCP Server（老王核心）
+MCP_HOST = "127.0.0.1"
+MCP_PORT = 18766
 
 # QQ API endpoints
 QQ_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
@@ -88,6 +84,33 @@ def get_quick_reply(message: str) -> Optional[str]:
     return QUICK_REPLIES.get(normalized)
 
 
+def _format_batch_reply(items: list[dict]) -> str:
+    found = []
+    missed = []
+    for r in items:
+        if r.get("found"):
+            name = r.get("name", "?")
+            spec = r.get("spec", "")
+            up = r.get("unit_price", 0)
+            qty = r.get("qty", 1)
+            st = r.get("subtotal", 0)
+            spec_str = f"（{spec}）" if spec else ""
+            found.append(f"· {name}{spec_str}  ¥{up}/单位 × {qty}  = ¥{st}")
+        else:
+            missed.append(r.get("name", "?"))
+
+    reply = "报价清单：\n" + "\n".join(found) if found else ""
+    total = sum(r.get("subtotal", 0) for r in items if r.get("found"))
+    if total:
+        reply += f"\n合计: ¥{round(total, 2)}"
+
+    if missed:
+        missed_str = "、".join(missed)
+        reply += f"\n\n【智能体继续帮我找：{missed_str}】"
+
+    return reply or "没查到。换个说法试试。"
+
+
 # ─── QQ Token 管理 ────────────────────────────────────────────────────────────
 
 
@@ -118,157 +141,75 @@ class QQTokenManager:
             return self._token
 
 
-# ─── OpenCode API 客户端 ──────────────────────────────────────────────────────
+# ─── MCP 工具客户端 ────────────────────────────────────────────────────────────
 
 
-class OpenCodeClient:
-    """与OpenCode HTTP API交互"""
+class McpClient:
+    """MCP工具客户端 - 直接调用老王MCP Server"""
 
     def __init__(self, session: aiohttp.ClientSession):
         self._session = session
-        self._auth_header = self._make_auth_header()
-        # 每个用户维护一个独立的session
-        self._user_sessions: dict[str, str] = {}
-        # 领头羊session（所有用户消息统一走这个session）
-        self._leader_session_id: Optional[str] = None
+        self._sid: Optional[str] = None
 
-    def _make_auth_header(self) -> str:
-        credentials = f"{OPENCODE_USERNAME}:{OPENCODE_PASSWORD}"
-        return f"Basic {b64encode(credentials.encode()).decode()}"
+    async def _mcp_call(self, method: str, params: dict = None) -> dict:
+        url = f"http://{MCP_HOST}:{MCP_PORT}/mcp"
+        body = {"jsonrpc": "2.0", "id": 1, "method": method}
+        if params:
+            body["params"] = params
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self._sid:
+            headers["mcp-session-id"] = self._sid
 
-    async def _request(
-        self, method: str, path: str, **kwargs
-    ) -> Any:
-        url = f"{OPENCODE_BASE}{path}"
-        headers = kwargs.pop("headers", {})
-        headers["Authorization"] = self._auth_header
+        async with self._session.post(url, json=body, headers=headers) as resp:
+            self._sid = resp.headers.get("mcp-session-id", self._sid)
+            raw = await resp.text()
+            for block in raw.split("\r\n\r\n"):
+                if not block.strip():
+                    continue
+                for line in block.split("\r\n"):
+                    if line.startswith("data: "):
+                        return json.loads(line[6:])
+            return json.loads(raw)
 
-        # 添加项目目录
-        separator = "&" if "?" in path else "?"
-        url = f"{url}{separator}directory={OPENCODE_PROJECT_DIR}"
+    async def init(self):
+        r = await self._mcp_call("initialize", {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "qq_bridge", "version": "1"},
+        })
+        await self._mcp_call("notifications/initialized")
+        return self._sid
 
-        async with self._session.request(
-            method, url, headers=headers, proxy=None, **kwargs
-        ) as resp:
-            if resp.status >= 400:
-                text = await resp.text()
-                raise RuntimeError(f"OpenCode API错误: {resp.status} {text}")
-            if resp.content_type == "application/json":
-                return await resp.json()
-            return await resp.text()
+    async def call_tool(self, name: str, args: dict):
+        r = await self._mcp_call("tools/call", {"name": name, "arguments": args})
+        for c in r.get("result", {}).get("content", []):
+            if c.get("type") == "text":
+                txt = c["text"]
+                raw = txt[18:] if txt.startswith("structuredContent:") else txt
+                try:
+                    d = json.loads(raw)
+                    if d.get("success"):
+                        return d["data"]
+                except:
+                    pass
+        return None
 
-    async def get_or_create_session(self, user_id: str) -> str:
-        """获取或创建用户的OpenCode session"""
-        if user_id in self._user_sessions:
-            return self._user_sessions[user_id]
+    async def search_products(self, keyword: str, limit: int = 5) -> list:
+        data = await self.call_tool("search_products", {"keyword": keyword, "limit": limit})
+        return data if isinstance(data, list) else []
 
-        data = await self._request("POST", "/session", json={})
-        session_id = data["id"]
-        self._user_sessions[user_id] = session_id
-        logger.info("为用户 %s 创建OpenCode session: %s", user_id, session_id)
-        return session_id
+    async def quick_pricing(self, items: list) -> tuple[list, float]:
+        data = await self.call_tool("quick_pricing", {"items": items})
+        if data and "items" in data:
+            return data["items"], data.get("grand_total", 0)
+        return [], 0.0
 
-    async def init_leader_session(self) -> Optional[str]:
-        guide_path = os.path.join(OPENCODE_PROJECT_DIR, ".omo", "LEADER_GUIDE.md")
-        guide_content = ""
-        if os.path.exists(guide_path):
-            with open(guide_path, "r") as f:
-                guide_content = f.read()
-
-        data = await self._request("POST", "/session", json={})
-        if not data or "id" not in data:
-            return None
-        session_id = data["id"]
-
-        init_message = (
-            f"{guide_content}\n\n"
-            "你现在是老王3.0开发团队的领头羊。"
-            "请确认你理解了以上指南，并准备好接收任务。"
-        )
-        await self._request(
-            "POST",
-            f"/session/{session_id}/message",
-            json={"parts": [{"type": "text", "text": init_message}]},
-        )
-
-        self._leader_session_id = session_id
-        logger.info("领头羊session已初始化: %s", session_id)
-        return session_id
-
-    # 领头羊指令前缀：让OpenCode agent用原生task()协调团队
-    _LEADER_PREFIX = """你是老王3.0开发团队的领头羊，负责协调团队完成任务。
-
-## 团队成员
-- explore：代码探索、项目分析
-- oracle：技术咨询、架构建议
-- librarian：文档查询、知识搜索
-- metis：差距分析、风险评估
-- momus：代码审查、质量检查
-- hephaestus：代码编写、Bug修复
-
-## 工作流程
-1. 收到任务后，分析任务需求
-2. 选择合适的编排模式：
-   - 分层管理器：大多数任务
-   - 并行扇出：多个独立子任务
-   - 顺序管道：有依赖的任务
-3. 使用task()函数分配任务给团队成员
-4. 收集结果并汇报
-
-## 汇报格式
-- 开始：收到任务，正在分析
-- 分配：已分配给[agent]，任务是[描述]
-- 完成：任务完成，结果是[总结]
-
-请使用task(subagent_type="xxx", ...)来分配任务。
-
-当前任务：
-"""
-
-    async def send_message(self, session_id: str, message: str) -> str:
-        """传话给OpenCode领头羊，由它协调团队"""
-        full_message = self._LEADER_PREFIX + message
-        try:
-            result = await self._request(
-                "POST",
-                f"/session/{session_id}/message",
-                json={"parts": [{"type": "text", "text": full_message}]},
-            )
-            if not result:
-                return "暂时没有回复。"
-
-            parts = result.get("parts", [])
-            text_parts = []
-            for part in parts:
-                if isinstance(part, dict) and part.get("type") == "text":
-                    text_parts.append(part.get("text", ""))
-            if text_parts:
-                return "\n".join(text_parts)
-
-            return "暂时没有回复。"
-        except Exception as e:
-            logger.error("传话失败: %s", e)
-            return "传话出了点问题，请稍后再试。"
-
-    async def get_latest_reply(self, session_id: str) -> str:
-        """获取OpenCode最新回复"""
-        messages = await self._request("GET", f"/session/{session_id}/message")
-        if not messages:
-            return "还没有回复。"
-
-        for msg in reversed(messages):
-            info = msg.get("info", {})
-            if info.get("role") != "assistant":
-                continue
-            parts = msg.get("parts", [])
-            text_parts = []
-            for part in parts:
-                if isinstance(part, dict) and part.get("type") == "text":
-                    text_parts.append(part.get("text", ""))
-            if text_parts:
-                return "\n".join(text_parts)
-
-        return "还在处理中，请稍等。"
+    async def search_knowledge(self, query: str) -> list:
+        data = await self.call_tool("search_knowledge", {"query": query})
+        return data if isinstance(data, list) else []
 
 
 # ─── 快模型客户端（接待员） ────────────────────────────────────────────────────
@@ -277,141 +218,55 @@ class OpenCodeClient:
 class FastModelClient:
     """快模型客户端 - 接待员用，负责意图判断和自然回复"""
 
-    API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
-    API_KEY = "657877dd9c844b7c82bf02c1e6374be7.Y5OsT9y4cbC7mvYE"
+    API_URL = "https://api.siliconflow.cn/v1/chat/completions"
+    API_KEY = "sk-naxovegktcserogeosvtoqghvxccysgmcjheihewhilvalmh"
+    MODEL = "deepseek-ai/DeepSeek-V4-Flash"
 
-    def __init__(self, session: aiohttp.ClientSession, project_status: str = ""):
+    def __init__(self, session: aiohttp.ClientSession):
         self._session = session
-        self._project_status = project_status
 
-    async def answer_project_status(self, user_message: str) -> Optional[str]:
-        """用快模型回答项目状态相关问题"""
-        if not self._project_status:
-            return None
+    async def _call(self, messages: list, max_tokens: int = 150, temperature: float = 0.5) -> Optional[str]:
         try:
-            system_prompt = (
-                "你是老王3.0五金店项目的助手。根据以下项目背景，"
-                "简洁回答用户关于项目状态的问题。不超过100字。\n\n"
-                f"项目背景：\n{self._project_status}"
-            )
             payload = {
-                "model": "glm-4-flash",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
-                "max_tokens": 150,
-                "temperature": 0.3,
+                "model": self.MODEL,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
             }
             headers = {
                 "Authorization": f"Bearer {self.API_KEY}",
                 "Content-Type": "application/json",
             }
-            async with self._session.post(
-                self.API_URL, json=payload, headers=headers
-            ) as resp:
+            async with self._session.post(self.API_URL, json=payload, headers=headers) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     return data["choices"][0]["message"]["content"]
+                logger.warning("模型调用失败: %s", resp.status)
                 return None
-        except Exception:
+        except Exception as e:
+            logger.warning("模型调用异常: %s", e)
             return None
 
     async def judge(self, user_message: str) -> Optional[str]:
-        """用快模型判断意图并自然回复"""
-        try:
-            system_prompt = f"""你是老王3.0项目的接待员。
-
-项目背景：
-{self._project_status}
-
-你的工作：
-1. 打招呼 → 自然地回应，比如"你好！有什么需要帮忙的？"
-2. 产品相关（库存、价格、产品查询）→ 回复"这个找老王问，我负责开发对接"
-3. 进度查询（问进度、问结果）→ 回复"我查一下"
-4. 项目状态查询 → 根据项目背景回答
-5. 其他开发相关 → 回复"收到，我传给团队处理"
-
-要求：
-- 用大白话，自然一点
-- 不要长篇大论
-- 不要每次都一样的话术"""
-
-            payload = {
-                "model": "glm-4-flash",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
-                "max_tokens": 150,
-                "temperature": 0.5,
-            }
-            headers = {
-                "Authorization": f"Bearer {self.API_KEY}",
-                "Content-Type": "application/json",
-            }
-            async with self._session.post(
-                self.API_URL, json=payload, headers=headers
-            ) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    return data["choices"][0]["message"]["content"]
-                else:
-                    logger.warning("快模型调用失败: %s", resp.status)
-                    return None
-        except Exception as e:
-            logger.warning("快模型调用异常: %s", e)
-            return None
-
-    async def reply(self, instruction: str, user_message: str) -> str:
-        """根据指令生成自然回复"""
-        try:
-            payload = {
-                "model": "glm-4-flash",
-                "messages": [
-                    {"role": "system", "content": instruction},
-                    {"role": "user", "content": user_message},
-                ],
-                "max_tokens": 100,
-                "temperature": 0.5,
-            }
-            headers = {
-                "Authorization": f"Bearer {self.API_KEY}",
-                "Content-Type": "application/json",
-            }
-            async with self._session.post(
-                self.API_URL, json=payload, headers=headers
-            ) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    return data["choices"][0]["message"]["content"]
-                return "收到，我传给团队。"
-        except Exception:
-            return "收到，我传给团队。"
+        system_prompt = "你是老王五金店AI店员。没查到就说没查到，别编。"
+        return await self._call([
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ], max_tokens=50, temperature=0.1)
 
     async def understand_images(self, image_urls: list, text: str = "") -> str:
-        """理解图片内容"""
         try:
             messages = [
-                {
-                    "role": "system",
-                    "content": "你是老王3.0五金店的AI助手。请描述图片中的内容，特别是与五金产品相关的部分。简洁明了。",
-                },
+                {"role": "system", "content": "你是老王3.0五金店的AI助手。请描述图片中的内容，特别是与五金产品相关的部分。简洁明了。"},
             ]
-
             user_content: list[dict] = []
             for url in image_urls:
-                user_content.append({
-                    "type": "image_url",
-                    "image_url": {"url": url},
-                })
+                user_content.append({"type": "image_url", "image_url": {"url": url}})
             if text:
                 user_content.append({"type": "text", "text": text})
-
             messages.append({"role": "user", "content": user_content})
-
             payload = {
-                "model": "glm-4v-flash",  # 多模态模型
+                "model": self.MODEL,
                 "messages": messages,
                 "max_tokens": 300,
             }
@@ -419,21 +274,17 @@ class FastModelClient:
                 "Authorization": f"Bearer {self.API_KEY}",
                 "Content-Type": "application/json",
             }
-            async with self._session.post(
-                self.API_URL, json=payload, headers=headers
-            ) as resp:
+            async with self._session.post(self.API_URL, json=payload, headers=headers) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     return data["choices"][0]["message"]["content"]
-                else:
-                    logger.warning("图片理解失败: %s", resp.status)
-                    return "看到了图片，但无法识别内容。"
+                logger.warning("图片理解失败: %s", resp.status)
+                return "看到了图片，但无法识别内容。"
         except Exception as e:
             logger.warning("图片理解异常: %s", e)
             return "看到了图片，但处理出错。"
 
     async def understand_image(self, image_url: str, user_text: str = "") -> str:
-        """理解单张图片内容"""
         return await self.understand_images([image_url], user_text)
 
 
@@ -519,13 +370,13 @@ class QQWebSocketClient:
         session: aiohttp.ClientSession,
         token_mgr: QQTokenManager,
         msg_sender: QQMessageSender,
-        opencode: OpenCodeClient,
+        mcp: McpClient,
         fast_model: FastModelClient,
     ):
         self._session = session
         self._token_mgr = token_mgr
         self._msg_sender = msg_sender
-        self._opencode = opencode
+        self._mcp = mcp
         self._fast_model = fast_model
         self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
         self._heartbeat_task: Optional[asyncio.Task] = None
@@ -755,66 +606,53 @@ class QQWebSocketClient:
 
         logger.info("收到消息 [%s]: %s", user_openid[:8], full_message[:50])
 
-        # 简单消息快速回复 - 不调用模型API
+        # 简单消息快速回复
         quick = get_quick_reply(full_message)
         if quick:
             await self._msg_sender.send_c2c_message(user_openid, quick, msg_id)
             return
 
-        # ── 根据用户消息判断意图 ──
-        lower = full_message.lower()
+        # 先搜产品（客户说用途，搜索层能匹配到商品）
+        try:
+            results = await self._mcp.search_products(full_message, 30)
+            if results:
+                is_batch = len(results) > 0 and "found" in results[0]
+                if is_batch:
+                    reply = _format_batch_reply(results)
+                else:
+                    lines = []
+                    for r in results[:5]:
+                        name = r.get("name", "?")
+                        price = r.get("sell_price", r.get("price", "?"))
+                        stock = r.get("stock_qty", r.get("stock", "?"))
+                        lines.append(f"· {name} — ¥{price}  库存{stock}")
+                    reply = "找到这些：\n" + "\n".join(lines)
+                if len(reply) > 2000:
+                    reply = reply[:1997] + "..."
+                await self._msg_sender.send_c2c_message(user_openid, reply, msg_id)
+                return
+        except Exception as e:
+            logger.warning("搜产品失败: %s", e)
 
-        # 1. 产品相关 → 找老王
-        product_kw = ["库存", "价格", "多少钱", "有没有", "产品", "报价", "扳手", "螺丝", "工具", "弯头", "管件"]
-        if any(kw in lower for kw in product_kw):
-            reply = await self._fast_model.reply("用户问产品相关问题，请回复说这个找老王问，你负责开发对接。", full_message)
-            await self._msg_sender.send_c2c_message(user_openid, reply, msg_id)
-            return
-
-        # 2. 进度查询 → 查OpenCode
-        progress_kw = ["进度", "怎么样", "好了吗", "完了吗", "结果", "汇报", "普罗米修斯"]
-        if any(kw in lower for kw in progress_kw):
-            reply = await self._fast_model.reply("用户在问进度，请回复说你查一下。", full_message)
-            await self._msg_sender.send_c2c_message(user_openid, reply, msg_id)
-            try:
-                session_id = self._opencode._leader_session_id or await self._opencode.get_or_create_session(user_openid)
-                oc_reply = await self._opencode.get_latest_reply(session_id)
-                if oc_reply:
-                    await self._msg_sender.send_c2c_message(user_openid, f"团队回复：{oc_reply}", msg_id)
-            except Exception as e:
-                logger.error("查询失败: %s", e)
-            return
-
-        # 3. 项目状态 → 快模型回答
-        project_kw = ["项目", "情况", "进展", "什么状态", "了解", "介绍"]
-        if any(kw in lower for kw in project_kw):
-            reply = await self._fast_model.answer_project_status(full_message)
-            await self._msg_sender.send_c2c_message(user_openid, reply, msg_id)
-            return
-
-        # 4. 其他 → 传给OpenCode
-        # 先回复"收到"
-        ack = await self._fast_model.reply("用户发了消息，请回复'收到，我传给团队'。", full_message)
-        await self._msg_sender.send_c2c_message(user_openid, ack, msg_id)
-
-        # 传给OpenCode（带重试）
-        for attempt in range(3):
-            try:
-                session_id = self._opencode._leader_session_id or await self._opencode.get_or_create_session(user_openid)
-                reply = await self._opencode.send_message(session_id, full_message)
-                if reply:
-                    if len(reply) > 2000:
-                        reply = reply[:1997] + "..."
-                    await self._msg_sender.send_c2c_message(user_openid, reply, msg_id)
-                    return
-            except Exception as e:
-                logger.warning("传话失败(尝试%d): %s", attempt + 1, e)
-                if attempt < 2:
-                    await asyncio.sleep(1)
-
-        await self._msg_sender.send_c2c_message(
-            user_openid, "抱歉，团队那边暂时没响应，稍后再试。", msg_id
-        )
+        # 产品没结果 → 查知识库
+        try:
+            results = await self._mcp.search_knowledge(full_message)
+            if results:
+                lines = []
+                for r in results[:3]:
+                    q = r.get("question", "")
+                    a = r.get("answer", "")
+                    if q and a:
+                        lines.append(f"{q}\n{a}")
+                    elif a:
+                        lines.append(a)
+                reply = "\n\n".join(lines)[:2000]
+            else:
+                reply = "没查到。换个说法试试。"
+        except Exception as e:
+            logger.warning("知识库查询失败: %s", e)
+            reply = "查不到。"
+        await self._msg_sender.send_c2c_message(user_openid, reply, msg_id)
 
     async def _handle_group_message(self, data: dict) -> None:
         """处理群聊@消息"""
@@ -839,136 +677,55 @@ class QQWebSocketClient:
             content[:50],
         )
 
-        user_key = f"group:{group_openid}:{member_openid}"
-
-        # 简单消息快速回复 - 不调用模型API
+        # 简单消息快速回复
         quick = get_quick_reply(content)
         if quick:
             await self._msg_sender.send_group_message(group_openid, quick, msg_id)
             return
 
-        lower = content.lower()
+        # 先搜产品（客户说用途，搜索层能匹配到商品）
+        try:
+            results = await self._mcp.search_products(content, 30)
+            if results:
+                is_batch = len(results) > 0 and "found" in results[0]
+                if is_batch:
+                    reply = _format_batch_reply(results)
+                else:
+                    lines = []
+                    for r in results[:5]:
+                        name = r.get("name", "?")
+                        price = r.get("sell_price", r.get("price", "?"))
+                        stock = r.get("stock_qty", r.get("stock", "?"))
+                        lines.append(f"· {name} — ¥{price}  库存{stock}")
+                    reply = f"@{member_openid[:6]} 找到这些：\n" + "\n".join(lines)
+                if len(reply) > 2000:
+                    reply = reply[:1997] + "..."
+                await self._msg_sender.send_group_message(group_openid, reply, msg_id)
+                return
+        except Exception as e:
+            logger.warning("搜产品失败: %s", e)
 
-        # 1. 产品相关 → 找老王
-        product_kw = ["库存", "价格", "多少钱", "有没有", "产品", "报价", "扳手", "螺丝", "工具", "弯头", "管件"]
-        if any(kw in lower for kw in product_kw):
-            reply = await self._fast_model.reply("用户问产品相关问题，请回复说这个找老王问，你负责开发对接。", content)
-            await self._msg_sender.send_group_message(group_openid, reply, msg_id)
-            return
-
-        # 2. 进度查询 → 查OpenCode
-        progress_kw = ["进度", "怎么样", "好了吗", "完了吗", "结果", "汇报", "普罗米修斯"]
-        if any(kw in lower for kw in progress_kw):
-            reply = await self._fast_model.reply("用户在问进度，请回复说你查一下。", content)
-            await self._msg_sender.send_group_message(group_openid, reply, msg_id)
-            try:
-                session_id = self._opencode._leader_session_id or await self._opencode.get_or_create_session(user_key)
-                oc_reply = await self._opencode.get_latest_reply(session_id)
-                if oc_reply:
-                    await self._msg_sender.send_group_message(group_openid, f"团队回复：{oc_reply}", msg_id)
-            except Exception as e:
-                logger.error("查询失败: %s", e)
-            return
-
-        # 3. 项目状态 → 快模型回答
-        project_kw = ["项目", "情况", "进展", "什么状态", "了解", "介绍"]
-        if any(kw in lower for kw in project_kw):
-            reply = await self._fast_model.answer_project_status(content)
-            await self._msg_sender.send_group_message(group_openid, reply, msg_id)
-            return
-
-        # 4. 其他 → 传给OpenCode
-        ack = await self._fast_model.reply("用户发了消息，请回复'收到，我传给团队'。", content)
-        await self._msg_sender.send_group_message(group_openid, ack, msg_id)
-
-        for attempt in range(3):
-            try:
-                session_id = self._opencode._leader_session_id or await self._opencode.get_or_create_session(user_key)
-                reply = await self._opencode.send_message(session_id, content)
-                if reply:
-                    if len(reply) > 2000:
-                        reply = reply[:1997] + "..."
-                    await self._msg_sender.send_group_message(group_openid, reply, msg_id)
-                    return
-            except Exception as e:
-                logger.warning("传话失败(尝试%d): %s", attempt + 1, e)
-                if attempt < 2:
-                    await asyncio.sleep(1)
-
-        await self._msg_sender.send_group_message(
-            group_openid, "抱歉，团队那边暂时没响应，稍后再试。", msg_id
-        )
-
-
-# ─── 后台监听 ──────────────────────────────────────────────────────────────────
-
-
-async def monitor_opencode(
-    session: aiohttp.ClientSession,
-    msg_sender: QQMessageSender,
-    user_sessions: dict[str, str],
-) -> None:
-    """后台监听OpenCode消息，有更新就主动发QQ"""
-    last_check: dict[str, str] = {}
-    auth_header = f"Basic {b64encode(f'{OPENCODE_USERNAME}:{OPENCODE_PASSWORD}'.encode()).decode()}"
-
-    while True:
-        await asyncio.sleep(30)  # 每30秒检查一次
-
-        for user_openid, session_id in list(user_sessions.items()):
-            try:
-                # 获取最新消息
-                url = f"{OPENCODE_BASE}/session/{session_id}/message?directory={OPENCODE_PROJECT_DIR}"
-                headers = {"Authorization": auth_header}
-
-                async with session.get(url, headers=headers, proxy=None) as resp:
-                    if resp.status != 200:
-                        continue
-                    messages = await resp.json()
-
-                if not messages:
-                    continue
-
-                # 找最新assistant消息
-                for msg in reversed(messages):
-                    info = msg.get("info", {})
-                    if info.get("role") != "assistant":
-                        continue
-
-                    msg_id = info.get("id", "")
-                    completed = info.get("time", {}).get("completed")
-
-                    # 检查是否是新消息
-                    if msg_id == last_check.get(user_openid):
-                        break
-                    if not completed:
-                        break
-
-                    # 提取文本
-                    parts = msg.get("parts", [])
-                    text_parts = []
-                    for p in parts:
-                        if isinstance(p, dict) and p.get("type") == "text":
-                            text_parts.append(p.get("text", ""))
-
-                    if text_parts:
-                        reply = "\n".join(text_parts)
-                        # 检查是否是最近5分钟内的消息
-                        if time.time() * 1000 - completed < 300000:  # 5分钟
-                            await msg_sender.send_c2c_message(
-                                user_openid,
-                                f"[团队汇报] {reply[:500]}",
-                                None,
-                            )
-                            logger.info(
-                                "主动汇报给 %s: %s", user_openid[:8], reply[:50]
-                            )
-
-                    last_check[user_openid] = msg_id
-                    break
-
-            except Exception as e:
-                logger.warning("监听失败: %s", e)
+        # 产品没结果 → 查知识库
+        try:
+            results = await self._mcp.search_knowledge(content)
+            if results:
+                lines = []
+                for r in results[:3]:
+                    q = r.get("question", "")
+                    a = r.get("answer", "")
+                    if q and a:
+                        lines.append(f"{q}\n{a}")
+                    elif a:
+                        lines.append(a)
+                reply = "\n\n".join(lines)[:2000]
+                if member_openid:
+                    reply = f"@{member_openid[:6]}\n{reply}"
+            else:
+                reply = f"@{member_openid[:6]} 没查到。换个说法试试。"
+        except Exception as e:
+            logger.warning("知识库查询失败: %s", e)
+            reply = f"@{member_openid[:6]} 查不到。"
+        await self._msg_sender.send_group_message(group_openid, reply, msg_id)
 
 
 # ─── 主程序 ────────────────────────────────────────────────────────────────────
@@ -977,47 +734,30 @@ async def monitor_opencode(
 async def main() -> None:
     """主入口"""
     logger.info("=" * 60)
-    logger.info("QQ Bot ↔ OpenCode 桥接服务启动")
+    logger.info("QQ Bot 桥接服务启动 — 直调MCP(18766)")
     logger.info("AppID: %s", QQ_APP_ID)
-    logger.info("OpenCode: %s", OPENCODE_BASE)
-    logger.info("项目目录: %s", OPENCODE_PROJECT_DIR)
+    logger.info("MCP: %s:%s", MCP_HOST, MCP_PORT)
     logger.info("=" * 60)
-
-    project_status_path = os.path.join(os.path.dirname(__file__), "PROJECT_STATUS.md")
-    project_status = ""
-    if os.path.exists(project_status_path):
-        with open(project_status_path, "r") as f:
-            project_status = f.read()
 
     async with aiohttp.ClientSession() as session:
         token_mgr = QQTokenManager(session)
-        opencode = OpenCodeClient(session)
-        fast_model = FastModelClient(session, project_status)
+        mcp = McpClient(session)
+        fast_model = FastModelClient(session)
         msg_sender = QQMessageSender(session, token_mgr)
-        ws_client = QQWebSocketClient(session, token_mgr, msg_sender, opencode, fast_model)
+        ws_client = QQWebSocketClient(session, token_mgr, msg_sender, mcp, fast_model)
 
         # 信号处理
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, lambda: asyncio.create_task(ws_client.stop()))
 
-        # 验证OpenCode连接
+        # 验证MCP连接
         try:
-            async with session.get(
-                f"{OPENCODE_BASE}/global/health",
-                headers={
-                    "Authorization": f"Basic {b64encode(f'{OPENCODE_USERNAME}:{OPENCODE_PASSWORD}'.encode()).decode()}"
-                },
-                proxy=None,
-            ) as resp:
-                if resp.status == 200:
-                    health = await resp.json()
-                    logger.info("OpenCode连接正常: %s", health)
-                else:
-                    logger.warning("OpenCode健康检查返回: %s", resp.status)
+            await mcp.init()
+            logger.info("MCP连接正常")
         except Exception as e:
-            logger.error("无法连接OpenCode: %s", e)
-            logger.info("将继续运行, 但消息转发可能失败")
+            logger.error("无法连接MCP: %s", e)
+            logger.info("将继续运行, 但查询可能失败")
 
         # 验证QQ Token
         try:
@@ -1027,28 +767,8 @@ async def main() -> None:
             logger.error("无法获取QQ Token: %s", e)
             return
 
-        # 初始化领头羊session
-        leader_id = await opencode.init_leader_session()
-        if leader_id:
-            logger.info("领头羊就绪: %s", leader_id)
-        else:
-            logger.warning("领头羊session初始化失败，将使用per-user session")
-
-        # 启动后台监听
-        monitor_task = asyncio.create_task(
-            monitor_opencode(session, msg_sender, opencode._user_sessions)
-        )
-        logger.info("后台监听已启动")
-
         # 启动WebSocket客户端
         await ws_client.run()
-
-        # 停止后台监听
-        monitor_task.cancel()
-        try:
-            await monitor_task
-        except asyncio.CancelledError:
-            pass
 
     logger.info("桥接服务已停止")
 

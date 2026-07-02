@@ -12,8 +12,8 @@ if ! systemctl is-active --quiet "$SERVICE"; then
 fi
 
 # 2. Port check
-if ! ss -tlnp | grep -q "8766.*python3"; then
-  echo "CRITICAL: Port 8766 not listening"
+if ! ss -tlnp | grep -q ":18766.*python3"; then
+  echo "CRITICAL: Port 18766 not listening"
   FAIL=1
 fi
 

@@ -1,0 +1,61 @@
+#!/bin/bash
+# 老王3.0 快速应答 — 常见查询秒回，不调模型
+# Usage: fast-answer <query>
+#   or:  echo "焊条多少钱" | fast-answer
+
+set -e
+QUERY="$*"
+if [ -z "$QUERY" ]; then
+    read -r QUERY
+fi
+if [ -z "$QUERY" ]; then
+    echo '{"status":"error","error":"no query"}'
+    exit 1
+fi
+
+CACHE=/root/老王3.0/data/query_cache.json
+if [ ! -f "$CACHE" ]; then
+    echo '{"status":"error","error":"cache not found"}'
+    exit 1
+fi
+
+REPLY=$(python3 -c "
+import json,sys
+q = sys.argv[1]
+with open('$CACHE') as f:
+    cache = json.load(f)
+# exact match first
+if q in cache:
+    print('HIT:' + json.dumps(cache[q]['reply'], ensure_ascii=False))
+    sys.exit(0)
+# fuzzy match: query contains key or key contains query
+for k, v in cache.items():
+    if k in q or q in k:
+        print('HIT:' + json.dumps(v['reply'], ensure_ascii=False))
+        sys.exit(0)
+print('MISS')
+" "$QUERY" 2>/dev/null)
+
+if [[ "$REPLY" == HIT:* ]]; then
+    CONTENT="${REPLY#HIT:}"
+    echo "$CONTENT"
+    exit 0
+fi
+
+# Not cached → call real agent
+OPENCLAW="/usr/local/lib/nodejs/node-v24.16.0-linux-x64/bin/openclaw"
+TOKEN="74ab20b1509f8fc63146dc9a649ce3119ea46009785b943e"
+export OPENCLAW_GATEWAY_TOKEN="$TOKEN"
+KEY=$(echo -n "$QUERY" | md5sum | cut -c1-8)
+$OPENCLAW agent -m "$QUERY" --session-key "fa-$KEY" --json 2>/dev/null | python3 -c "
+import sys,json
+for line in sys.stdin:
+    line=line.strip()
+    if not line: continue
+    try:
+        d=json.loads(line)
+        if d.get('status')=='ok':
+            print('(已缓存本次结果)')
+        break
+    except: pass
+" || echo "查不到，换个词试试"

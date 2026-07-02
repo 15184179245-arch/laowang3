@@ -1,0 +1,11 @@
+[common]
+server_addr = frp-cup.com
+server_port = 8088
+user = s-02anmleo04ya57
+token = eo04fsn9dqckh43ymz8jzmkffx6yya57
+
+[sanxingwujin]
+type = tcp
+local_ip = 127.0.0.1
+local_port = 18081
+remote_port = 18158

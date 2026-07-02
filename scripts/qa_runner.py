@@ -4,7 +4,7 @@ import json, sys, os
 from http.client import HTTPConnection
 
 MCP_HOST = "127.0.0.1"
-MCP_PORT = 8766
+MCP_PORT = 18766
 PASS = FAIL = SKIP = 0
 
 def mcp(method, params=None, sess_id=None):

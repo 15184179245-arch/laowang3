@@ -36,7 +36,7 @@
 
 | 组件 | 状态 |
 |---|---|---|
-| MCP Server | 33工具, :8766, systemd active, ~106MB |
+| MCP Server | 34工具, :18766, systemd active, ~106MB |
 | wujin.db | 11655产品, 9资产表, FTS5+vec, 17MB (→/data/wujin.db) |
 | SKILL.md | 493行, 9模板, 9推荐规则 |
 | QA | 15/15通过 ✅ (含LLM改写、initials修复、colloquial增强) |
@@ -61,6 +61,13 @@
 | 备份脚本 | `/root/老王3.0/scripts/backup_db.sh` |
 | openclaw.json | `/root/.openclaw/openclaw.json` |
 | systemd | `/etc/systemd/system/laowang3-mcp.service` |
+| Nginx (PWA) | `/etc/nginx/sites-available/sanxing-pwa` → `:18080` |
+
+## 服务状态
+
+| 服务 | 端口 | 状态 |
+|---|---|---|
+| Nginx (PWA) | :18080 | systemd active |
 
 ## 铁律（违反即失败）
 

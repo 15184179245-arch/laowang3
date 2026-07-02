@@ -326,7 +326,7 @@ Agent 向用户报告或提问的渠道:
 
 ### 2.4 原则四：搜索链不可破
 
-两条 7 层降级链（`search_products` + `never_say_no`）是项目核心资产。搜索是**顺序降级**（先命中先返回），仅在 FTS5+Vector 步骤使用 RRF 融合（k=60，融合2个结果集）。
+两条搜索链（`search_products` + `never_say_no` + `quick_pricing`）是项目核心资产。搜索是**顺序降级**（先命中先返回），无 RRF 融合（向量搜索已移除）。
 
 **预处理链（所有搜索共享）:**
 
@@ -334,7 +334,7 @@ Agent 向用户报告或提问的渠道:
   用户输入 → typo(精确→子串) → homophone → pinyin(全拼→模糊编辑距离) → [_correct_search_query]
 ```
 
-**`_search_single` 内部 8 层降级链（`search_products` 和 `never_say_no` 的工具内搜索共用）:**
+**`_search_single` 内部 9 层降级链（`search_products`、`never_say_no`、`quick_pricing` 内部搜索共用）:**
 
 ```
 Layer 0: LLM Rewrite —— _llm_rewrite，调用 Siliconflow DeepSeek V4 Flash
@@ -344,20 +344,24 @@ Layer 0: LLM Rewrite —— _llm_rewrite，调用 Siliconflow DeepSeek V4 Flash
 Layer 1: name=? 或 barcode=? 精确匹配 (COLLATE NOCASE)
 Layer 2: LIKE '%keyword%' 模糊匹配 (name, spec, barcode)
 Layer 3: Colloquial 展开 —— SYNONYM_EXPANSIONS 多值合并 (支持 a|b 语法)
-Layer 4: FTS5(rank) ⊕ vec0(distance) → RRF k=60 融合 ← 唯一RRF点
-Layer 5: 拼音全拼 (pinyin FULL search)
-Layer 6: 拼音首字母 (pinyin INITIALS search) —— 仅 ASCII, 前缀/精确匹配
-Layer 7: 分类检索 (category LIKE)
-Layer 8: Jieba 分词 token-level LIKE (name, spec, description)
+Layer 4: Jieba 分词 token AND + 复合匹配
+Layer 5: Jieba 分词短语匹配 (jieba_tokens 字段)
+Layer 6: 拼音全拼 (pinyin FULL search)
+Layer 7: 拼音首字母 (pinyin INITIALS search) —— 仅 ASCII, 前缀/精确匹配
+Layer 8: 分类检索 (category LIKE)
+Layer 9: Jieba 分词 token-level LIKE (name, spec, description)
 
 never_say_no (工具) — 永不返回空, 顺序降级, 第7层必出结果:
   Layer 1: name=? 或 barcode=? 精确匹配
   Layer 2: LIKE '%keyword%' 替代搜索 (name, spec, description)
-  Layer 3: FTS5(rank) ⊕ vec0(distance) → RRF k=60 融合 ← 唯一RRF点
+  Layer 3: FTS5 全文检索
   Layer 4: 同义词扩展搜索 (SYNONYM_MAP 关联产品) —— 调用 _search_single
   Layer 5: 分类推荐 (同 category 热门品)
   Layer 6: 热门商品 (销量排序)
   Layer 7: 调货预测 (可订货 / 可调货品)
+
+quick_pricing (工具) — 批量报价，底层 = _search_single + _qp_score 打分过滤（门槛50分）：
+  解析输入 → typo纠正 → _search_single(9层) → 候选集 → Jaccard/拼音/库存打分 → 最佳匹配
 ```
 
 > 详细搜索优化说明见 `.omo/handoffs/search-optimization-handoff.md`
@@ -1583,6 +1587,7 @@ echo "pre-commit hook 已安装"
 | 2026-06-25 | 蓝图V4.3 二轮审计 — SKILL.md/AGENTS.md计数修正 + 全部bash命令审计 + TASK依赖链 + 风险补全 | SKILL.md实际9模板(非10)和9推荐规则(非8)已修正; 全部bash命令块审计修复14项(placeholder/无crontab守卫/journald幂等/sleep→poll等); TASK-5.2 _err间接调用处理(跳过_err_前缀); TASK-5.4依赖格式标准化; TASK-6.x加P0标签; 新增R12/R13 | 蓝图V4.3达到最终上线定稿状态 — 按步执行即可零修改上线 |
 | 2026-06-25 | 蓝图宪法固化 — git基线 + validate_blueprint.sh + pre-commit hook | 两仓库git基线提交(V4.3蓝图+运维脚本+QA基线); 7项一致性校验脚本; 提交前自动校验蓝图vs物理系统 | 蓝图作为项目宪法固化, 所有变更受宪法约束 |
 | 2026-06-25 | 搜索优化 — LLM改写层 + initials修复 + colloquial增强 + 20条edge case | initials 子串匹配是"楼梯→投光灯"误炸万误之源; 规则补丁追不上11655种产品黑话 | LLM改写层(4个新函数)+initials前缀匹配修复+SYNONYM_EXPANSIONS多值语法+20条edge case测试集; QA 15/15+edge 20/20 通过 |
+| 2026-06-25 17:18 | TASK-6.1 灰度环境准备完成 | QA 15/15, 性能基线已记录, 等待人工链路验证 | 灰度启动 |
 
 ## 14. 上线检查清单
 

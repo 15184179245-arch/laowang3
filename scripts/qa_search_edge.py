@@ -4,13 +4,13 @@ import json, sys, time
 from http.client import HTTPConnection
 
 HOST = "127.0.0.1"
-PORT = 8766
+PORT = 18766
 
 def mcp(method, params=None, sess_id=None):
     body = {"jsonrpc": "2.0", "id": 2, "method": method}
     if params:
         body["params"] = params
-    conn = HTTPConnection(HOST, PORT, timeout=15)
+    conn = HTTPConnection(HOST, PORT, timeout=60)
     hdrs = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     if sess_id:
         hdrs["Mcp-Session-Id"] = sess_id

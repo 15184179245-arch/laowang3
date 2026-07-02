@@ -2,7 +2,7 @@
 import json, os, re, sys, traceback, urllib.request
 
 SKILL_PATH = "/root/.openclaw/plugin-skills/laowang3-hardware/SKILL.md"
-MCP_URL = "http://127.0.0.1:8766/mcp"
+MCP_URL = "http://127.0.0.1:18766/mcp"
 MCP_TIMEOUT = 5
 
 errors = []

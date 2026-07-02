@@ -51,6 +51,16 @@ test-barcode.mjs
 generate-barcode*
 Dockerfile
 
+# 运行时数据缓存
+data/.reply_monitor_state.json
+data/enrich_chunks/
+data/monitor.db
+data/query_cache.json
+frpc.toml.bak
+
+# Agent 会话记录
+.omo/agent_questions.md
+
 # 环境
 .env.example
 

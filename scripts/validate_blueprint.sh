@@ -20,7 +20,7 @@ echo ""
 # === 1. 服务 ===
 echo "[1/7] 服务状态"
 systemctl is-active laowang3-mcp.service &>/dev/null && info "MCP Server 运行中" || error "MCP Server 未运行"
-ss -tlnp 2>/dev/null | grep -q :8766 && info "端口 8766 监听" || error "端口 8766 未监听"
+ss -tlnp 2>/dev/null | grep -q :18766 && info "端口 18766 监听" || error "端口 18766 未监听"
 
 # === 2. 数据库 ===
 echo "[2/7] 数据库"
